@@ -230,16 +230,6 @@ async function clickFirstSelector(page, selectors, timeout = 6000) {
     throw new Error(`Unable to find/click any selector: ${selectors.join(', ')}`)
 }
 
-async function waitForLoginForm(page, timeout = 15000) {
-    await page.waitForFunction(() => {
-        const nextRoot = document.querySelector('#__next')
-        const isHydrated = !!nextRoot && nextRoot.childElementCount > 0
-        const emailInput = document.querySelector('#email, input[type="email"], input[name="email"], input[autocomplete="username"]')
-        const passwordInput = document.querySelector('#password, input[type="password"], input[name="password"], input[autocomplete="current-password"]')
-        return isHydrated && !!emailInput && !!passwordInput
-    }, { timeout })
-}
-
 function isNextAuthSessionCookieName(name) {
     if (!name) return false
     return (
@@ -282,18 +272,6 @@ async function readNextAuthSessionPayload(page) {
 function nextAuthSessionHasUser(payload) {
     const user = payload?.data?.user
     return Boolean(user && (user.email || user.name || user.id))
-}
-
-async function waitForValidCookies(page, timeoutMs = 120000) {
-    const start = Date.now()
-    while (Date.now() - start < timeoutMs) {
-        const payload = await readNextAuthSessionPayload(page)
-        if (payload?.ok && nextAuthSessionHasUser(payload)) {
-            return await page.cookies()
-        }
-        await sleep(1000)
-    }
-    return null
 }
 
 async function waitForLoginFormOrThrow(page, timeout = 180000) {
@@ -420,128 +398,27 @@ async function getLoginCookiesFromBrowser() {
         await appendLog('INFO', 'Navigating to raleys.com...')
         await page.goto('https://www.raleys.com/', { waitUntil: 'domcontentloaded', timeout: 45000 })
 
-        if (!config.headless) {
-            await appendLog('INFO', 'Manual login assist enabled. Please click Sign In to open the login form.')
-            await waitForLoginFormOrThrow(page, 180000)
-            await appendLog('INFO', 'Login form detected. Filling email/password and enabling remember login if available...')
-            await clickFirstSelector(page, ['#email', 'input[type="email"]', 'input[name="email"]', 'input[autocomplete="username"]'])
-            await typeLikeHuman(page, '#email, input[type="email"], input[name="email"], input[autocomplete="username"]', config.email)
-            await clickFirstSelector(page, ['#password', 'input[type="password"]', 'input[name="password"]', 'input[autocomplete="current-password"]'])
-            await typeLikeHuman(page, '#password, input[type="password"], input[name="password"], input[autocomplete="current-password"]', config.password)
-            await enableRememberMeIfPresent(page)
-            await appendLog(
-                'INFO',
-                'Please solve captcha, submit login, then stay on www.raleys.com until your account session is fully active (home or offers page while signed in).'
-            )
-            const manualCookies = await waitForManualLoginCompletion(page, 300000)
-            if (!manualCookies) {
-                await captureLoginDebugArtifacts(page, 'manual-login-timeout')
-                throw new Error(
-                    'Timed out waiting for a signed-in NextAuth session. After submitting login, stay on www.raleys.com until the site shows you as signed in (session may take a few seconds after FLDR cookies appear).'
-                )
-            }
-            await appendLog('INFO', 'Manual login completed; auth cookies captured.')
-            return manualCookies
-        }
-
-        try {
-            await clickFirstSelector(page, [
-                'a[href*="login"]',
-                'a[href*="sign"]',
-                'button[data-testid*="login"]',
-                '#header a[href*="account"]',
-                '#header a:nth-of-type(1)'
-            ])
-        } catch {
-            await appendLog('WARN', 'Homepage login entry not found; trying direct sign-in URLs.')
-            const loginUrls = [
-                'https://www.raleys.com/account/sign-in',
-                'https://www.raleys.com/sign-in',
-                'https://www.raleys.com/login'
-            ]
-            let loginFormFound = false
-            for (const loginUrl of loginUrls) {
-                await page.goto(loginUrl, { waitUntil: 'domcontentloaded', timeout: 45000 })
-                try {
-                    await waitForLoginForm(page, 12000)
-                    loginFormFound = true
-                    await appendLog('INFO', `Detected login form at ${loginUrl}`)
-                    break
-                } catch {
-                    await appendLog('WARN', `Login form did not hydrate at ${loginUrl}. Retrying after reload.`)
-                    await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 })
-                    try {
-                        await waitForLoginForm(page, 8000)
-                        loginFormFound = true
-                        await appendLog('INFO', `Detected login form at ${loginUrl} after reload`)
-                        break
-                    } catch {
-                        continue
-                    }
-                }
-            }
-            if (!loginFormFound) {
-                if (!config.headless) {
-                    await appendLog('WARN', 'Login form not found. Waiting for manual login in visible browser window (up to 2 minutes).')
-                    const manualCookies = await waitForValidCookies(page, 120000)
-                    if (manualCookies) {
-                        await appendLog('INFO', 'Valid cookies detected after manual login.')
-                        return manualCookies
-                    }
-                }
-                await captureLoginDebugArtifacts(page, 'login-form-not-found')
-                throw new Error('Unable to locate login form from homepage or direct sign-in URLs.')
-            }
-        }
-
+        await appendLog('INFO', 'Manual login assist enabled. Please click Sign In to open the login form.')
+        await waitForLoginFormOrThrow(page, 180000)
+        await appendLog('INFO', 'Login form detected. Filling email/password and enabling remember login if available...')
         await clickFirstSelector(page, ['#email', 'input[type="email"]', 'input[name="email"]', 'input[autocomplete="username"]'])
         await typeLikeHuman(page, '#email, input[type="email"], input[name="email"], input[autocomplete="username"]', config.email)
         await clickFirstSelector(page, ['#password', 'input[type="password"]', 'input[name="password"]', 'input[autocomplete="current-password"]'])
         await typeLikeHuman(page, '#password, input[type="password"], input[name="password"], input[autocomplete="current-password"]', config.password)
         await enableRememberMeIfPresent(page)
-
-        await appendLog('INFO', 'Submitting login form...')
-        const submitSelectors = [
-            '#auth-modal button[type="submit"]',
-            'form button[type="submit"]',
-            'button[data-testid*="sign-in"]'
-        ]
-
-        const maxRetries = 4
-        for (let attempt = 1; attempt <= maxRetries; attempt++) {
-            await clickFirstSelector(page, submitSelectors, 4000)
-            await Promise.race([
-                page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 7000 }).catch(() => null),
-                sleep(2500)
-            ])
-
-            const captchaIframe = await page.$('iframe[title="reCAPTCHA"]')
-            if (captchaIframe) {
-                if (config.headless) {
-                    await captureLoginDebugArtifacts(page, 'captcha-detected-headless')
-                    throw new Error('Captcha detected in headless mode. Re-run with --headless false and solve manually.')
-                }
-                await appendLog('WARN', 'Captcha detected. Please solve it manually in browser window.')
-                await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 120000 }).catch(() => null)
-            }
-
-            const cookies = await page.cookies()
-            const sessionPayload = await readNextAuthSessionPayload(page)
-            if (nextAuthSessionHasUser(sessionPayload)) {
-                await appendLog('INFO', 'NextAuth session detected after login submit.')
-                return cookies
-            }
-            if (validateCookieCollection(cookies)) {
-                await appendLog(
-                    'WARN',
-                    `Login submit attempt ${attempt} set cookies but NextAuth session is not ready yet; retrying or wait for manual flow.`
-                )
-            }
-            await appendLog('WARN', `Login submit attempt ${attempt} did not yield an authenticated NextAuth session.`)
+        await appendLog(
+            'INFO',
+            'Please solve captcha, submit login, then stay on www.raleys.com until your account session is fully active (home or offers page while signed in).'
+        )
+        const manualCookies = await waitForManualLoginCompletion(page, 300000)
+        if (!manualCookies) {
+            await captureLoginDebugArtifacts(page, 'manual-login-timeout')
+            throw new Error(
+                'Timed out waiting for a signed-in NextAuth session. After submitting login, stay on www.raleys.com until the site shows you as signed in (session may take a few seconds after FLDR cookies appear).'
+            )
         }
-
-        await captureLoginDebugArtifacts(page, 'login-submit-failed')
-        throw new Error('Unable to complete login after multiple submit attempts.')
+        await appendLog('INFO', 'Manual login completed; auth cookies captured.')
+        return manualCookies
     } catch (error) {
         try {
             const page = (await browser.pages())[0]
