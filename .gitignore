@@ -2,8 +2,11 @@ node_modules
 build
 npm-debug.log
 .env
+.env.*
+!.env.example
 .DS_Store
 cookies.json
+*_cookies.json
 *.log
 cookies.*
 debug/
