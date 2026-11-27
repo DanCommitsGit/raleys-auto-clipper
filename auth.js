@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { CookieJar } from 'tough-cookie'
+import { Cookie, CookieJar } from 'tough-cookie'
 import { wrapper } from 'axios-cookiejar-support'
 import fs from 'fs/promises'
 import { config } from './config.js'
@@ -22,10 +22,7 @@ function isNextAuthSessionCookieName(name) {
 /** Raley's often persists storefront auth as Fieldera FLDR cookies without exporting a next-auth.* cookie name into Puppeteer's cookie list. */
 function cookieArrayHasFldrWebAuth(cookies) {
     if (!Array.isArray(cookies)) return false
-    const active = cookies.filter((c) => c?.name && c?.value)
-    const auth = active.find((c) => c.name === 'FLDR.Auth' && String(c.value).length >= 64)
-    const session = active.find((c) => c.name === 'FLDR.Session' && String(c.value).length >= 8)
-    return Boolean(auth && session)
+    return cookies.some((c) => c?.name === 'FLDR.Auth' && String(c.value ?? '').length >= 64)
 }
 
 function validateCookieCollection(cookies) {
@@ -45,6 +42,8 @@ function validateCookieCollection(cookies) {
 
 function setCookiesToJar(jar, cookies, url) {
     cookies.forEach(({ name, value, domain, path, expires, httpOnly, secure }) => {
+        // tough-cookie throws on a cookie with no name
+        if (!name) return
         const expiresToken = expires && expires > 0 ? `Expires=${new Date(expires * 1000).toUTCString()};` : ''
         jar.setCookieSync(
             `${name}=${value}; Domain=${domain}; Path=${path}; ${expiresToken} ${httpOnly ? 'HttpOnly;' : ''} ${secure ? 'Secure;' : ''}`,
@@ -73,15 +72,21 @@ function buildRalleysClient(cookies) {
 
 function getCookiesFromJar(jar) {
     const serialized = jar.serializeSync()
-    return (serialized.cookies || []).map((cookie) => ({
-        name: cookie.key,
-        value: cookie.value,
-        domain: cookie.domain,
-        path: cookie.path || '/',
-        expires: cookie.expires === 'Infinity' || !cookie.expires ? -1 : Math.floor(new Date(cookie.expires).getTime() / 1000),
-        httpOnly: Boolean(cookie.httpOnly),
-        secure: Boolean(cookie.secure)
-    }))
+    return (serialized.cookies || []).flatMap((cookie) => {
+        const parsed = Cookie.fromJSON(cookie)
+        // Covers both Max-Age and Expires; Infinity or undefined means a session cookie
+        const expiryTime = parsed.expiryTime(parsed.creation) ?? Infinity
+        if (expiryTime <= Date.now()) return []
+        return [{
+            name: cookie.key,
+            value: cookie.value,
+            domain: cookie.domain,
+            path: cookie.path || '/',
+            expires: expiryTime === Infinity ? -1 : Math.floor(expiryTime / 1000),
+            httpOnly: Boolean(cookie.httpOnly),
+            secure: Boolean(cookie.secure)
+        }]
+    })
 }
 
 async function loadCookiesFromDisk() {
@@ -89,7 +94,7 @@ async function loadCookiesFromDisk() {
     const parsed = JSON.parse(cookieFile)
     if (!validateCookieCollection(parsed)) {
         throw new Error(
-            'Cookie file exists but does not contain recognizable auth material (NextAuth session cookie or FLDR.Auth with FLDR.Session). Re-run visible login to refresh cookies.'
+            'Cookie file exists but does not contain recognizable auth material (NextAuth session cookie or FLDR.Auth). Re-run visible login to refresh cookies.'
         )
     }
     await appendLog('INFO', `Loaded and validated cookies from ${config.cookiesFile}`)
@@ -99,6 +104,17 @@ async function loadCookiesFromDisk() {
 async function saveCookiesToDisk(cookies) {
     await fs.writeFile(config.cookiesFile, JSON.stringify(cookies, null, 2), 'utf-8')
     await appendLog('INFO', `Saved cookies to ${config.cookiesFile}`)
+}
+
+async function renewSession(client) {
+    try {
+        const response = await client.get('/api/auth/session')
+        if (!response.data?.user) {
+            await appendLog('WARN', 'Session renewal returned no signed-in user.')
+        }
+    } catch (error) {
+        await appendLog('WARN', `Session renewal failed: ${error.message}`)
+    }
 }
 
 export async function getAuthenticatedClient() {
@@ -147,16 +163,13 @@ export async function getAuthenticatedClient() {
     }
 
     if (config.saveCookies) {
+        await renewSession(client)
         const refreshedCookies = getCookiesFromJar(jar)
-        if (refreshedCookies.length > 0) {
+        if (validateCookieCollection(refreshedCookies)) {
             await saveCookiesToDisk(refreshedCookies)
-            if (validateCookieCollection(refreshedCookies)) {
-                await appendLog('INFO', 'Refreshed cookie file from current authenticated session.')
-            } else {
-                await appendLog('WARN', 'Saved refreshed cookie file, but auth-cookie validation is weak; login may still expire soon.')
-            }
+            await appendLog('INFO', 'Refreshed cookie file from current authenticated session.')
         } else {
-            await appendLog('WARN', 'Skipped cookie refresh because no cookies were present in current session jar.')
+            await appendLog('WARN', 'Kept the existing cookie file: the current session has no usable auth cookie.')
         }
     }
 
