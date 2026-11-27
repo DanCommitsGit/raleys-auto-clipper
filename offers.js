@@ -8,16 +8,10 @@ export async function fetchOffers(raleysClient) {
 }
 
 async function clipOffer(raleysClient, offer) {
-    try {
-        const offerId = offer.ExtPromotionId
-        const offerType = offer.ExtBadgeTypeCode
-        const isCoupon = offerType === 'mfg'
-        await raleysClient.post(`/api/offers/accept${isCoupon ? '-coupons' : ''}`, { offerId, offerType })
-        return offer
-    } catch (error) {
-        error.offer = offer
-        throw error
-    }
+    const offerId = offer.ExtPromotionId
+    const offerType = offer.ExtBadgeTypeCode
+    const isCoupon = offerType === 'mfg'
+    await raleysClient.post(`/api/offers/accept${isCoupon ? '-coupons' : ''}`, { offerId, offerType })
 }
 
 export async function clipAllOffers(raleysClient) {
@@ -37,7 +31,10 @@ export async function clipAllOffers(raleysClient) {
 
         await appendLog('INFO', `Clipping ${offer.ExtBadgeTypeCode === 'mfg' ? 'Coupon' : offer.ExtBadgeTypeCode}: ${headline}`)
         if (config.asyncClipping) {
-            clipTasks.push(clipOffer(raleysClient, offer).then(() => ({ offer })))
+            clipTasks.push(clipOffer(raleysClient, offer).then(
+                () => ({ offer }),
+                (error) => ({ offer, error })
+            ))
         } else {
             await clipOffer(raleysClient, offer).then(async () => {
                 successfulClips++
@@ -54,16 +51,14 @@ export async function clipAllOffers(raleysClient) {
 
     if (config.asyncClipping && offers.length > 0) {
         await appendLog('INFO', 'Async clipping results:')
-        const results = await Promise.allSettled(clipTasks)
-        for (const result of results) {
-            if (result.status === 'fulfilled') {
-                const { offer } = result.value
+        const results = await Promise.all(clipTasks)
+        for (const { offer, error } of results) {
+            if (!error) {
                 const headline = `${offer.Headline ?? ''} ${offer.SubHeadline?.replace(/[\r\n]+/g, ' ') ?? ''}`.trim()
                 successfulClips++
                 await appendLog('INFO', `Clipped ${offer.ExtBadgeTypeCode === 'mfg' ? 'Coupon' : offer.ExtBadgeTypeCode}: ${headline}`)
             } else {
-                const { offer, response } = result.reason
-                await appendLog('WARN', `Error clipping ${offer.ExtBadgeTypeCode === 'mfg' ? 'Coupon' : offer.ExtBadgeTypeCode} "${offer?.Headline}": ${response?.data?.message ?? 'Unknown error'}`)
+                await appendLog('WARN', `Error clipping ${offer.ExtBadgeTypeCode === 'mfg' ? 'Coupon' : offer.ExtBadgeTypeCode} "${offer?.Headline}": ${error.response?.data?.message ?? 'Unknown error'}`)
             }
         }
     }
