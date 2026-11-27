@@ -1,88 +1,96 @@
-# Raleys Auto Clipper
+# Raley's Auto Clipper
 
-Automates the process of logging into a Raley's online grocery account and clipping digital offers using a headless browser and authenticated API requests.
+Clips the digital offers and coupons on your Raley's account. Log in once, then run it on a schedule without a browser window. It can also email you the result of each run.
 
-## 🧩 Features
+## Requirements
 
-- Cookie-first auth for headless automation, with optional visible login assist
-- Retrieves and clips **Something Extra**, **Weekly Exclusive**, and **Digital Coupon** offers
-- Optional randomized delays for mimicry and anti-bot evasion
-- Supports CLI arguments and `.env` config
-- Fully scriptable for cronjobs or automation tools
+- Node.js 22.12 or later.
 
+## Installation
 
-## ⚙️ Requirements
-
-- Node.js **v18+**
-- A Raley's online account with digital offers
-- Headless-capable Linux/Windows/macOS (Puppeteer dependencies must be available)
-
-
-## 📦 Installation
-
-```bash
-git clone https://github.com/dj13423/raleys-auto-clipper.git
+```sh
+git clone https://github.com/DanCommitsGit/raleys-auto-clipper.git
 cd raleys-auto-clipper
 npm install
 ```
 
+## Usage
 
-## 🛠️ Configuration
+### 1. Add your account details
 
-### 1. **Using `.env` file** (recommended for automation)
+Copy `.env.example` to `.env` and fill in `RALEYS_EMAIL` and `RALEYS_PASSWORD`.
 
-Create a `.env` file in the root directory:
-```ini
-RALEYS_EMAIL=your-email@example.com
-RALEYS_PASSWORD=your-password
-MIN_START_DELAY=0
-MAX_START_DELAY=0
-MIN_REQUEST_DELAY=1000
-MAX_REQUEST_DELAY=5000
+To get results by email, replace the example `SMTP_` and `ALERT_` values with your own. Otherwise, delete those lines. Set `EMAIL_ON_SUCCESS=false` to get email only for failed runs.
+
+### 2. Log in
+
+```sh
+node index.js --headless false --loadCookies --saveCookies
 ```
 
-### 2. **Or via CLI arguments**
+1. In the browser window, click **Log In**, then **With Password**.
+2. The script fills in your email and password.
+3. Solve the CAPTCHA if one appears, and submit the form.
+4. The window closes once you're signed in.
 
-```bash
-node index.js \
-  --email your-email@example.com \
-  --password your-password \
-  --headless \
-  --minStartDelay 0 \
-  --maxStartDelay 0 \
-  --minRequestDelay 1000 \
-  --maxRequestDelay 5000
+The script then clips your offers.
+
+### 3. Run it again later
+
+```sh
+node index.js --loadCookies --saveCookies
 ```
+
+If this run fails because your login expired, repeat step 2.
+
+## Helper scripts
+
+### Windows
+
+```powershell
+# log in
+.\autoclipper.ps1 login
+
+# clip offers
+.\autoclipper.ps1
+```
+
+The script expects Node.js at `C:\Program Files\nodejs\node.exe`. To schedule it with Task Scheduler, set the task's "Start in" folder to the project folder.
+
+### Linux, with several accounts
+
+For an account called `alex`, put its settings in `.env.alex`, then log in once:
+
+```sh
+bash run.sh alex --headless false
+```
+
+After that, run or schedule:
+
+```sh
+bash run.sh alex
+```
+
+## Options
+
+Add these to the command, or set them in `.env`.
+
+| Option | `.env` setting | Default | What it does |
+|---|---|---|---|
+| `--minStartDelay`, `--maxStartDelay` | `MIN_START_DELAY`, `MAX_START_DELAY` | `0`, `0` | Range for a random wait before starting, in milliseconds. |
+| `--minRequestDelay`, `--maxRequestDelay` | `MIN_REQUEST_DELAY`, `MAX_REQUEST_DELAY` | `1000`, `5000` | Range for a random wait between offers, in milliseconds. |
+| `--asyncClipping` | `ASYNC_CLIPPING` | `false` | Clips faster by not waiting between offers. |
+| `--cookiesFile` | `COOKIES_FILE` | `./cookies.json` | Where your login is saved. |
+
+## Troubleshooting
+
+- If the browser login reports that Chrome is missing, run `npx puppeteer browsers install chrome`.
+- If the browser login fails, look in the `debug/` folder for a screenshot and error details.
+
+## Keep your account safe
+
+Your `.env` files, cookie files and `debug/` folder give access to your account or contain its details. Don't share or commit them.
 
 ---
 
-Run the script with `--help` to see available options and descriptions:
-
-```bash
-node index.js --help
-```
-
-## ⏱️ Delay Parameters Explained
-
-- `--minStartDelay` and `--maxStartDelay` (milliseconds):  
-  Define a randomized delay interval before the script starts executing. This helps avoid detection by varying the start time on each run.  
-  **Default:** 0 ms (no delay)
-
-- `--minRequestDelay` and `--maxRequestDelay` (milliseconds):  
-  Define a randomized delay interval between individual offer clipping requests. This throttles requests to mimic human behavior and reduce the chance of being flagged.  
-  **Default:** 1000 ms (1 second) minimum, 5000 ms (5 seconds) maximum
-
-
-
-## 🧪 Behavior
-
-- Logs into [raleys.com](https://raleys.com) using stealth Puppeteer.
-- Uses cookies for authenticated API clipping, and can refresh them via visible browser login when needed.
-- Randomized script start and request delays can help avoid detection.
-
-
-## 📚 Notes
-
-- Does not store or cache credentials; ensure `.env` is secure.
-- Script assumes a working UI flow and may break if Raley's changes their DOM or login method.
-- If offers aren't clipping, inspect the DOM in a non-headless mode or add debug logs.
+This is an unofficial project, not affiliated with Raley's.
